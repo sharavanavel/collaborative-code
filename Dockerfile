@@ -11,9 +11,9 @@ FROM node:20-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 
-# Install runtimes & compilers so Python, C, C++, Java, and JavaScript all work out of the box
-# (For large multi-tenant production deployments, set EXECUTION_MODE=judge0 instead.)
-RUN apk add --no-cache python3 gcc g++ musl-dev openjdk17-jdk \
+# Install lightweight Python 3 runtime (~15 MB, builds fast on Render free tier).
+# JavaScript runs via Node.js. For C, C++, and Java (and production sandboxing), set EXECUTION_MODE=judge0.
+RUN apk add --no-cache python3 \
     && ln -sf /usr/bin/python3 /usr/bin/python
 
 COPY backend/package*.json ./backend/

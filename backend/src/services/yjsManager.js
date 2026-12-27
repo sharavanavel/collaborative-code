@@ -3,23 +3,36 @@ const store = require('./store');
 
 // Map<roomId, { doc: Y.Doc, text: Y.Text, saveTimer: NodeJS.Timeout|null, lastEditor: {id,name}|null }>
 const rooms = new Map();
+// Deduplicate concurrent room loads so every user ALWAYS gets the exact same Y.Doc clientID
+const pendingRooms = new Map();
 
 async function getOrCreateDoc(roomId) {
   if (rooms.has(roomId)) {
     return rooms.get(roomId);
   }
-  const project = await store.findProjectByRoomId(roomId);
-  const initialCode = project ? project.code : store.STARTER_CODE.python;
-
-  const doc = new Y.Doc();
-  const text = doc.getText('monaco');
-  if (initialCode) {
-    text.insert(0, initialCode);
+  if (pendingRooms.has(roomId)) {
+    return pendingRooms.get(roomId);
   }
 
-  const entry = { doc, text, saveTimer: null, lastEditor: null, dirty: false };
-  rooms.set(roomId, entry);
-  return entry;
+  const loadPromise = (async () => {
+    const project = await store.findProjectByRoomId(roomId);
+    const initialCode = project ? project.code : store.STARTER_CODE.python;
+
+    const doc = new Y.Doc();
+    const text = doc.getText('monaco');
+    if (initialCode) {
+      text.insert(0, initialCode);
+    }
+
+    const entry = { doc, text, saveTimer: null, lastEditor: null, dirty: false };
+    rooms.set(roomId, entry);
+    return entry;
+  })().finally(() => {
+    pendingRooms.delete(roomId);
+  });
+
+  pendingRooms.set(roomId, loadPromise);
+  return loadPromise;
 }
 
 async function getEncodedState(roomId) {
@@ -83,6 +96,7 @@ async function getCurrentCode(roomId) {
 }
 
 function deleteRoomDoc(roomId) {
+  pendingRooms.delete(roomId);
   const entry = rooms.get(roomId);
   if (!entry) return;
   if (entry.saveTimer) clearTimeout(entry.saveTimer);

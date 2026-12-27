@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import * as Y from 'yjs';
 import { MonacoBinding } from 'y-monaco';
@@ -32,6 +32,7 @@ export default function CodeEditorPanel({
 }) {
   const editorRef = useRef(null);
   const monacoRef = useRef(null);
+  const [editorInstance, setEditorInstance] = useState(null);
   const ydocRef = useRef(null);
   const ytextRef = useRef(null);
   const bindingRef = useRef(null);
@@ -130,13 +131,18 @@ export default function CodeEditorPanel({
     editor.revealLineInCenterIfOutsideViewport(targetLine);
   }, [errorLine]);
 
-  // Setup Yjs CRDT doc & Socket.IO sync
+  // Setup Yjs CRDT doc & Socket.IO sync as soon as BOTH socket and Monaco editor are mounted
   useEffect(() => {
-    if (!socket || !editorRef.current) return;
+    if (!socket || !editorInstance) return;
 
-    const editor = editorRef.current;
+    const editor = editorInstance;
     const model = editor.getModel();
     if (!model) return;
+
+    // Ensure editor starts empty so Yjs sync-state is the single source of truth (no duplicate text)
+    if (model.getValue() !== '') {
+      model.setValue('');
+    }
 
     const ydoc = new Y.Doc();
     const ytext = ydoc.getText('monaco');
@@ -198,9 +204,23 @@ export default function CodeEditorPanel({
       } catch {}
     };
 
+    const requestSync = () => {
+      socket.emit('yjs:request-sync', { roomId });
+      // Also announce our own cursor/awareness immediately to peers already in the room
+      const encoded = encodeAwarenessUpdate(awareness, [awareness.clientID]);
+      socket.emit('yjs:awareness-update', {
+        roomId,
+        update: Array.from(encoded),
+      });
+    };
+
     socket.on('yjs:sync-state', onSyncState);
     socket.on('yjs:update', onRemoteUpdate);
     socket.on('yjs:awareness-update', onRemoteAwareness);
+    socket.on('connect', requestSync);
+
+    // Immediately pull the latest CRDT doc state once listeners & MonacoBinding are ready
+    requestSync();
 
     // Expose safe code setter (for Accept Suggested Fix & version restore)
     onEditorReady?.({
@@ -223,26 +243,27 @@ export default function CodeEditorPanel({
       socket.off('yjs:sync-state', onSyncState);
       socket.off('yjs:update', onRemoteUpdate);
       socket.off('yjs:awareness-update', onRemoteAwareness);
+      socket.off('connect', requestSync);
       ydoc.off('update', handleDocUpdate);
       awareness.off('change', handleAwarenessChange);
       binding.destroy();
       awareness.destroy();
       ydoc.destroy();
+      ydocRef.current = null;
+      ytextRef.current = null;
+      awarenessRef.current = null;
+      bindingRef.current = null;
       if (styleTagRef.current) {
         styleTagRef.current.remove();
         styleTagRef.current = null;
       }
     };
-  }, [socket, roomId, user?.id, user?.name, user?.avatarColor]);
+  }, [socket, editorInstance, roomId, user?.id, user?.name, user?.avatarColor]);
 
   function handleMount(editor, monaco) {
     editorRef.current = editor;
     monacoRef.current = monaco;
-
-    // Seed initial code visually before Yjs sync-state arrives
-    if (initialCode && editor.getValue() === '') {
-      editor.setValue(initialCode);
-    }
+    setEditorInstance(editor);
 
     // Keyboard shortcuts: Ctrl+Enter = Run, Ctrl+S = Save version snapshot
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {

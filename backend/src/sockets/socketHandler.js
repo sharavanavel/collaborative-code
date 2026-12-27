@@ -132,6 +132,23 @@ function initSockets(io) {
       await leaveCurrentRoom();
     });
 
+    // --- YJS SYNC ON DEMAND (prevents race condition when Monaco mounts after room:join) ---
+    socket.on('yjs:request-sync', async ({ roomId }) => {
+      try {
+        const cleanRoomId = String(roomId || activeRoomId || '').trim().toUpperCase();
+        if (!cleanRoomId) return;
+        const room = await store.findRoomByRoomId(cleanRoomId);
+        if (!room || !store.getUserRoleInRoom(room, socket.user.id)) return;
+        const stateUpdate = await yjsManager.getEncodedState(cleanRoomId);
+        socket.emit('yjs:sync-state', {
+          roomId: cleanRoomId,
+          update: Array.from(stateUpdate),
+        });
+      } catch (err) {
+        console.error('[socket] yjs:request-sync error:', err.message);
+      }
+    });
+
     // --- YJS CRDT SYNC (RBAC-enforced!) ---
     socket.on('yjs:update', async ({ roomId, update }) => {
       try {
