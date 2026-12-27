@@ -77,6 +77,25 @@ function localAnalyzeError({ code, error, language }) {
   const errorLine = extractErrorLine(error, language);
   const failingLineText = errorLine && lines[errorLine - 1] ? lines[errorLine - 1].trim() : '';
 
+  // 0. Server runtime/compiler missing (not a bug in the user's code!)
+  if (errLower.includes('enoent') || errLower.includes('not installed on this server') || errLower.includes('not installed on server')) {
+    return {
+      provider: 'local-analyzer',
+      summary: `${language.toUpperCase()} runtime is missing on the server — your code has no error.`,
+      explanation:
+        `The server tried to run your ${language} code, but the ${language} runtime/compiler is not installed in this hosting environment.`,
+      possibleCause:
+        'You are running in Docker/Render without Python/C/C++/Java installed and without a Judge0 API URL configured.',
+      errorLine: null,
+      debuggingSteps: [
+        'Nothing is wrong with your code — do not change it.',
+        'Fix Option A (Recommended): Add `JUDGE0_API_URL` and `JUDGE0_API_KEY` in your Render Environment Variables and set `EXECUTION_MODE=judge0`.',
+        'Fix Option B: Push the updated `Dockerfile` (which installs Python 3, GCC, G++, and OpenJDK 17) and redeploy on Render.',
+      ],
+      suggestedCode: null,
+    };
+  }
+
   // 1. Python ZeroDivisionError
   if (errLower.includes('zerodivisionerror') || errLower.includes('division by zero')) {
     const suggestedLines = [...lines];

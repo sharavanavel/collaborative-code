@@ -101,7 +101,9 @@ function runSubprocess(command, args, { cwd, stdin = '', timeoutMs = 5000 }) {
 
     // Minimal sanitized environment so backend secrets (JWT/API keys) are never exposed
     const safeEnv = {
-      PATH: process.env.PATH || '',
+      PATH:
+        process.env.PATH ||
+        '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
       SYSTEMROOT: process.env.SYSTEMROOT || '',
       TEMP: cwd,
       TMP: cwd,
@@ -193,13 +195,31 @@ async function executeWithLocalWorker({ language, code, stdin = '' }) {
     if (language === 'python') {
       const file = path.join(workDir, 'main.py');
       fs.writeFileSync(file, code, 'utf8');
-      result = await runSubprocess(process.platform === 'win32' ? 'python' : 'python3', ['-I', file], {
-        cwd: workDir,
-        stdin,
-        timeoutMs,
-      });
-      if (result.exitCode === 127 && process.platform !== 'win32') {
-        result = await runSubprocess('python', ['-I', file], { cwd: workDir, stdin, timeoutMs });
+      const pyCandidates =
+        process.platform === 'win32'
+          ? ['python', 'py', 'python3']
+          : ['python3', 'python', '/usr/bin/python3', '/usr/local/bin/python3'];
+      for (const cmd of pyCandidates) {
+        const args = cmd === 'py' ? ['-3', '-I', file] : ['-I', file];
+        result = await runSubprocess(cmd, args, { cwd: workDir, stdin, timeoutMs });
+        if (result.exitCode !== 127) break;
+      }
+      if (!result || result.exitCode === 127) {
+        return {
+          provider: 'local-worker',
+          language,
+          stdout: '',
+          stderr: '',
+          compileOutput:
+            'Python runtime is not installed on this server. Configure JUDGE0_API_URL in Render/env variables, or deploy using the updated Dockerfile (which includes Python 3, GCC, G++, and Java).',
+          errorOutput: 'Python runtime not installed on server. Configure JUDGE0_API_URL or use the updated Dockerfile.',
+          status: 'Runtime Unavailable',
+          statusId: 13,
+          hasError: true,
+          time: '0.000s',
+          memory: 'N/A',
+          exitCode: 127,
+        };
       }
     } else if (language === 'javascript') {
       const file = path.join(workDir, 'main.js');
@@ -213,6 +233,23 @@ async function executeWithLocalWorker({ language, code, stdin = '' }) {
       const file = path.join(workDir, 'Main.java');
       fs.writeFileSync(file, code, 'utf8');
       const compile = await runSubprocess('javac', ['Main.java'], { cwd: workDir, timeoutMs: 8000 });
+      if (compile.exitCode === 127) {
+        return {
+          provider: 'local-worker',
+          language,
+          stdout: '',
+          stderr: '',
+          compileOutput:
+            'Java compiler (javac) is not installed on this server. Configure JUDGE0_API_URL in env variables, or deploy using the updated Dockerfile.',
+          errorOutput: 'Java compiler not installed on server. Set JUDGE0_API_URL or use the updated Dockerfile.',
+          status: 'Compiler Unavailable',
+          statusId: 13,
+          hasError: true,
+          time: '0.000s',
+          memory: 'N/A',
+          exitCode: 127,
+        };
+      }
       if (compile.exitCode !== 0) {
         return {
           provider: 'local-worker',
